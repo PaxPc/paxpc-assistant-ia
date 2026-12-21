@@ -1,0 +1,11 @@
+[Unit]
+Description=Assistant IA local : vérification que la R9700 est libre
+PartOf=assistant.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=@DEST@/bin/verifier-carte.sh
+StandardInput=null
+StandardOutput=append:@DEST@/logs/verif.log
+StandardError=inherit

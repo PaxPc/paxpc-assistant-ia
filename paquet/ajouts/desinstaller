@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Désinstallation complète de l'assistant IA local.
+#   desinstaller            : pose les questions
+#   desinstaller --oui      : sans question (conversations gardées dans Documents, logiciels système ajoutés retirés,
+#                             Tailscale retiré s'il a été installé par l'assistant)
+# Les conversations sont TOUJOURS sauvegardées dans ~/Documents avant suppression (base complète + export lisible).
+set -uo pipefail
+USER="${USER:-$(id -un)}"
+DEST=@DEST@
+AUTO=""; [[ ${1:-} == --oui ]] && AUTO=1
+if [[ -t 1 ]]; then V=$'\e[32m'; J=$'\e[33m'; G=$'\e[1m'; N=$'\e[0m'; else V= J= G= N=; fi
+mot_de_passe() {   # sudo-rs (Ubuntu 26.04) n'affiche ses invites qu'en anglais : demandé ici en français
+  sudo -n true 2>/dev/null && return 0
+  local mdp i
+  for i in 1 2 3; do
+    IFS= read -rsp "Mot de passe de $USER : " mdp < /dev/tty || return 1; echo
+    printf '%s\n' "$mdp" | sudo -S -p "" -v 2>/dev/null && { mdp=; return 0; }
+    (( i < 3 )) && echo "Mot de passe incorrect, réessayez."
+  done
+  mdp=; return 1
+}
+question() { [[ -n $AUTO ]] && return 0; local r; read -rp "$1 [O/n] " r < /dev/tty; [[ -z $r || $r == [oOyY]* ]]; }
+[[ -f $DEST/bin/demarrer-assistant && -d $DEST/.installeur ]] || { echo "Aucune installation de l'assistant trouvée dans $DEST"; exit 1; }
+echo "${G}Désinstallation de l'assistant IA local ($DEST)${N}"
+question "Confirmer la désinstallation ?" || { echo "Rien n'a été supprimé."; exit 0; }
+
+ASSISTANT_SANS_DIALOGUE=1 "$DEST/bin/arreter-assistant" >/dev/null 2>&1
+systemctl --user stop assistant.target assistant-trace assistant-garde >/dev/null 2>&1
+echo "${V}✔ Assistant arrêté.${N}"
+
+# 1. conversations -> Documents (avant toute suppression)
+DOCS=$(xdg-user-dir DOCUMENTS 2>/dev/null); [[ -n $DOCS && $DOCS != "$HOME" ]] || DOCS=$HOME/Documents
+SAUV="$DOCS/Assistant IA - conversations $(date '+%Y-%m-%d %Hh%M')"
+if [[ -f $DEST/webui/data/webui.db ]]; then
+  mkdir -p "$SAUV"
+  [[ -d $DEST/webui/data/uploads ]] && cp -a "$DEST/webui/data/uploads" "$SAUV/photos-et-fichiers"
+  # sauvegarde SQLite (inclut le journal WAL : une simple copie du fichier perdait les dernières conversations)
+  NB=$(python3 - "$DEST/webui/data/webui.db" "$SAUV" <<'PY'
+import json, os, sqlite3, sys, datetime
+src, d = sys.argv[1], sys.argv[2]
+s = sqlite3.connect(f"file:{src}?mode=ro", uri=True); c = sqlite3.connect(os.path.join(d, "webui.db")); s.backup(c); s.close()
+def texte(v):
+    try: v = json.loads(v)
+    except Exception: pass
+    if isinstance(v, list): v = " ".join(x.get("text", "") for x in v if isinstance(x, dict))
+    return v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+tables = {r[0] for r in c.execute("select name from sqlite_master where type='table'")}
+out, md = [], []
+for cid, titre, chat, cree in c.execute("select id, title, chat, created_at from chat order by created_at").fetchall():
+    if "chat_message" in tables:
+        fil = [{"role": r, "texte": texte(t), "date": ts} for r, t, ts in
+               c.execute("select role, content, created_at from chat_message where chat_id=? order by created_at, rowid", (cid,))]
+    else:
+        msgs = ((json.loads(chat or "{}").get("history") or {}).get("messages") or {}).values()
+        fil = [{"role": m.get("role"), "texte": texte(m.get("content")), "date": m.get("timestamp", 0)} for m in sorted(msgs, key=lambda m: m.get("timestamp", 0))]
+    out.append({"titre": titre, "date": datetime.datetime.fromtimestamp(cree).isoformat(), "messages": fil})
+    md.append(f"# {titre}\n_{datetime.datetime.fromtimestamp(cree):%d/%m/%Y %H:%M}_\n")
+    md += [f"**{'Vous' if m['role'] == 'user' else 'Assistant'}** : {m['texte'].strip()}\n" for m in fil]
+json.dump(out, open(os.path.join(d, "conversations.json"), "w"), ensure_ascii=False, indent=1)
+open(os.path.join(d, "conversations.md"), "w").write("\n".join(md))
+print(len(out))
+PY
+)
+  if [[ -n $NB ]]; then
+    echo "${V}✔ $NB conversation(s) sauvegardée(s) dans « $SAUV » (conversations.md lisible, conversations.json, base complète).${N}"
+  else
+    cp -a "$DEST/webui/data/webui.db"* "$SAUV/" 2>/dev/null
+    echo "${J}⚠ Export lisible impossible : la base des conversations est copiée telle quelle dans « $SAUV ».${N}"
+  fi
+fi
+
+# 2. démarrage automatique, services, raccourcis
+"$DEST/bin/demarrage-auto" off >/dev/null 2>&1
+for u in $(ls "$DEST/systemd" 2>/dev/null); do systemctl --user disable "$u" >/dev/null 2>&1; rm -f "$HOME/.config/systemd/user/$u"; done
+systemctl --user daemon-reload
+BUREAU=$(xdg-user-dir DESKTOP 2>/dev/null)
+for f in demarrer-assistant.desktop arreter-assistant.desktop assistant-ia-telephone.desktop desinstaller-assistant-ia.desktop; do
+  rm -f "$HOME/.local/share/applications/$f"; [[ -n $BUREAU ]] && rm -f "$BUREAU/$f"
+done
+echo "${V}✔ Services et raccourcis retirés.${N}"
+
+# 3. réglages système (mot de passe demandé)
+TMP=$(mktemp -d); cp -a "$DEST/.installeur/." "$TMP/" 2>/dev/null; cp -a "$DEST/config/.tailscale-par-assistant" "$TMP/" 2>/dev/null
+echo "Retrait des réglages système de l'assistant (mot de passe de l'ordinateur demandé)."
+if mot_de_passe; then
+  if [[ -f /etc/sysctl.d/90-assistant-ia.conf ]]; then
+    sudo rm -f /etc/sysctl.d/90-assistant-ia.conf
+    sudo sysctl -q -w vm.compaction_proactiveness="$(cat "$TMP/compaction-avant.txt" 2>/dev/null || echo 20)"
+    echo "${V}✔ Réglage mémoire (vm.compaction_proactiveness) remis à sa valeur d'origine.${N}"
+  fi
+  if command -v tailscale >/dev/null; then
+    tailscale serve reset >/dev/null 2>&1 || sudo tailscale serve reset >/dev/null 2>&1
+    echo "${V}✔ Publication Tailscale de l'assistant retirée.${N}"
+    if [[ -f $TMP/.tailscale-par-assistant ]] && question "Tailscale avait été installé pour l'assistant : le désinstaller aussi ?"; then
+      sudo tailscale logout >/dev/null 2>&1
+      sudo DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq -o Dpkg::Use-Pty=0 tailscale </dev/null >/dev/null 2>&1
+      sudo rm -f /etc/apt/sources.list.d/tailscale.list /usr/share/keyrings/tailscale-archive-keyring.gpg
+      echo "${V}✔ Tailscale désinstallé (pensez à retirer ce PC de votre compte sur login.tailscale.com si besoin).${N}"
+    fi
+  fi
+else
+  echo "${J}⚠ Mot de passe refusé : réglages système laissés en place (voir $DEST/.installeur/journal.txt).${N}"
+fi
+
+# 4. dossier de l'assistant et caches qu'il a créés
+if [[ -f $TMP/caches-avant.txt ]]; then
+  for d in .cache/comgr .cache/miopen .config/miopen .triton .cache/torch .cache/Microsoft; do grep -qFx "$d" "$TMP/caches-avant.txt" || rm -rf "${HOME:?}/$d"; done
+fi
+rm -rf "${DEST:?}"
+echo "${V}✔ Dossier $DEST supprimé (modèles, moteur, environnements Python, réglages).${N}"
+
+# 5. logiciels système ajoutés par l'installation (seulement ceux dont plus rien ne dépend)
+if [[ -s $TMP/paquets-ajoutes.txt ]] && sudo -n true 2>/dev/null; then
+  echo "L'installation avait ajouté $(wc -l < "$TMP/paquets-ajoutes.txt") paquets système (ROCm, compilateur…)."
+  if question "Les retirer aussi ? (seuls ceux dont plus rien ne dépend seront retirés)"; then
+    mapfile -t P < <(dpkg-query -W -f='${Package} ${Status}\n' $(cat "$TMP/paquets-ajoutes.txt") 2>/dev/null | awk '/install ok installed/{print $1}')
+    if (( ${#P[@]} )) && sudo apt-mark auto "${P[@]}" >/dev/null; then
+      total=0; echo "  Analyse des paquets (une minute environ)…"
+      for passe in 1 2 3 4 5 6; do
+        mapfile -t C < <(apt-get -s autoremove 2>/dev/null | awk '/^Remv /{print $2}' | grep -Fxf "$TMP/paquets-ajoutes.txt")
+        OK=()
+        for p in "${C[@]}"; do apt-get -s remove "$p" 2>/dev/null | awk '/^Remv /{print $2}' | grep -qvFxf "$TMP/paquets-ajoutes.txt" || OK+=("$p"); done
+        (( ${#OK[@]} )) || break
+        sudo DEBIAN_FRONTEND=noninteractive apt-get remove -y "${OK[@]}" </dev/null >/dev/null 2>&1 || break
+        total=$(( total + ${#OK[@]} ))
+      done
+      reste=$(dpkg-query -W -f='${Package} ${Status}\n' $(cat "$TMP/paquets-ajoutes.txt") 2>/dev/null | grep -c 'install ok installed')
+      (( total )) && echo "${V}✔ $total paquets système retirés.${N}"
+      (( reste )) && echo "${J}⚠ $reste paquets gardés : d'autres logiciels s'en servent.${N}"
+    fi
+  fi
+fi
+if [[ -s $TMP/groupes-ajoutes.txt ]]; then
+  for g in $(cat "$TMP/groupes-ajoutes.txt"); do sudo -n gpasswd -d "$USER" "$g" >/dev/null 2>&1 && echo "${V}✔ Groupe $g retiré.${N}"; done
+fi
+rm -rf "$TMP"
+echo "${G}${V}Désinstallation terminée.${N} Vos conversations sont dans : ${SAUV}"
+[[ -z $AUTO && -t 0 ]] && read -rp "Appuyez sur Entrée pour fermer cette fenêtre…" _ < /dev/tty

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Lancé par les icônes : exécute la commande, puis laisse la fenêtre ouverte 6 s en cas de succès,
+# ou jusqu'à Entrée en cas d'échec (pour lire le message).
+"$@"; s=$?; echo
+if [ $s -ne 0 ]; then read -rp "Appuyer sur Entrée pour fermer cette fenêtre…"; else sleep 6; fi

@@ -1,0 +1,17 @@
+[Unit]
+Description=Assistant IA local : trace R9700 + hôte (survit à un plantage)
+PartOf=assistant.target
+# Démarre avant les services qui chargent la carte, pour couvrir toute la session.
+Before=assistant-modele.service assistant-dictee.service assistant-voix.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 @DEST@/bin/trace-gpu.py
+Restart=always
+RestartSec=2
+StandardInput=null
+StandardOutput=append:@DEST@/logs/trace/service.log
+StandardError=inherit
+
+[Install]
+WantedBy=assistant.target

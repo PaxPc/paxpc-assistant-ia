@@ -1,0 +1,18 @@
+[Unit]
+Description=Assistant IA local : chien de garde R9700 (arrêt sans relance si la carte se bloque)
+PartOf=assistant.target
+After=assistant-trace.service
+Wants=assistant-trace.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 @DEST@/bin/garde-gpu.py
+# Pas de relance après un déclenchement (sortie normale) ; relance seulement si le garde lui-même plante.
+Restart=on-failure
+RestartSec=3
+StandardInput=null
+StandardOutput=append:@DEST@/logs/garde.log
+StandardError=inherit
+
+[Install]
+WantedBy=assistant.target

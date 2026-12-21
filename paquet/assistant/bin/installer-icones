@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Crée les deux icônes du bureau « Démarrer l'assistant » et « Arrêter l'assistant », exécutables et marquées
+# « de confiance » (sinon GNOME demande « Autoriser le lancement »). Idempotent.
+set -e
+B=$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Bureau"); R=@DEST@
+icone() { # fichier nom commentaire icône script
+  cat > "$B/$1" <<FIN
+[Desktop Entry]
+Type=Application
+Name=$2
+Comment=$3
+Exec=ptyxis --new-window -- $R/bin/fenetre $R/bin/$5
+Icon=$4
+Terminal=false
+Categories=Utility;
+FIN
+  chmod +x "$B/$1"
+  env -u GIO_MODULE_DIR gio set "$B/$1" metadata::trusted true
+  echo "$B/$1 : $(env -u GIO_MODULE_DIR gio info -a metadata::trusted "$B/$1" | grep -o 'trusted: .*')"
+}
+icone demarrer-assistant.desktop "Démarrer l'assistant" "Assistant IA local (Qwen4 + Open WebUI) sur la R9700" \
+  media-playback-start demarrer-assistant
+icone arreter-assistant.desktop "Arrêter l'assistant" "Arrête l'assistant IA et libère la carte graphique" \
+  media-playback-stop arreter-assistant

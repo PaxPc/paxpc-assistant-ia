@@ -1,0 +1,7 @@
+[Unit]
+Description=Assistant IA local (modèle, dictée, voix, Open WebUI)
+Wants=assistant-trace.service assistant-garde.service assistant-verif.service assistant-modele.service assistant-dictee.service assistant-voix.service assistant-webui.service
+
+[Install]
+# Démarrage automatique à l'ouverture de session : bin/demarrage-auto on|off (désactivé par défaut)
+WantedBy=default.target

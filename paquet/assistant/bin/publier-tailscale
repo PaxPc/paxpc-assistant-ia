@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Publie l'assistant en HTTPS sur le réseau Tailscale de l'utilisateur UNIQUEMENT (tailscale serve ; jamais funnel = rien sur Internet).
+# Prérequis : bin/installer-tailscale (sudo, une fois), PC connecté au compte Tailscale, MagicDNS + certificats HTTPS
+# activés dans la console. Écrit config/adresse-publique et l'applique à Open WebUI. Idempotent.
+set -euo pipefail
+source @DEST@/bin/commun.sh
+command -v tailscale >/dev/null || { echo "✖ Tailscale n'est pas installé (bin/installer-tailscale)."; exit 1; }
+etat=$(tailscale status --json)
+[[ $(jq -r .BackendState <<<"$etat") == Running ]] || { echo "✖ Ce PC n'est pas connecté à Tailscale (tailscale up)."; exit 1; }
+nom=$(jq -r '.Self.DNSName' <<<"$etat"); nom=${nom%.}
+[[ $nom == *.ts.net ]] || { echo "✖ MagicDNS n'est pas activé dans la console Tailscale (nom : $nom)."; exit 1; }
+tailscale funnel status 2>/dev/null | grep -qi 'funnel on' && { echo "✖ Funnel est actif : refus (rien ne doit être exposé sur Internet)."; exit 1; }
+tailscale serve --bg --https=443 http://127.0.0.1:$PORT_WEBUI
+echo "https://$nom" > $R/config/adresse-publique
+systemctl --user restart assistant-webui    # origine CORS = nouvelle adresse
+until curl -sf -m 2 -o /dev/null http://127.0.0.1:$PORT_WEBUI/health; do sleep 1; done
+$R/webui/venv/bin/python -I $R/bin/configurer-webui.py </dev/null | tail -1 \
+  || { echo "✖ Open WebUI a refusé un réglage (message ci-dessus) : la publication HTTPS, elle, est faite."; exit 1; }
+# le premier accès HTTPS demande le certificat à Let's Encrypt (quelques secondes)
+for i in $(seq 60); do curl -sf -m 10 -o /dev/null "https://$nom/health" && break; sleep 2; done
+curl -sf -m 10 "https://$nom/health" >/dev/null && echo "PUBLIE_OK https://$nom" || { echo "✖ https://$nom ne répond pas encore (certificat ?)"; exit 1; }
+tailscale serve status

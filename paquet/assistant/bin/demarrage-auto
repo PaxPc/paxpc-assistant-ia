@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Démarrage automatique de l'assistant au lancement du PC — PRÉPARÉ, DÉSACTIVÉ par défaut.
+#   bin/demarrage-auto on    : active (l'assistant démarre à l'ouverture de session ; la vérification de la
+#                              carte s'applique : si l'atelier ou la démo occupent la carte, il ne démarre pas)
+#   bin/demarrage-auto boot  : active même sans ouvrir de session (loginctl enable-linger)
+#   bin/demarrage-auto off   : désactive (défaut) ;  bin/demarrage-auto : affiche l'état
+M=@DEST@/config/.linger-par-assistant
+case "${1:-etat}" in
+  on)   systemctl --user enable assistant.target ;;
+  boot) systemctl --user enable assistant.target && loginctl enable-linger "$USER" && touch "$M" ;;
+  # « off » ne retire le linger que s'il a été mis par « boot » (un autre outil pourrait en avoir besoin)
+  off)  systemctl --user disable assistant.target; [[ -e $M ]] && loginctl disable-linger "$USER" && rm -f "$M" ;;
+esac
+[[ $(systemctl --user is-enabled assistant.target 2>/dev/null) == enabled ]] && e=ACTIVÉ || e="désactivé"
+[[ $(loginctl show-user "$USER" -p Linger --value 2>/dev/null) == yes ]] && l=oui || l=non
+echo "Démarrage automatique de l'assistant : $e (même sans ouvrir de session : $l)"

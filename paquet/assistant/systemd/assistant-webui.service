@@ -1,0 +1,20 @@
+[Unit]
+Description=Assistant IA local : Open WebUI (8481)
+PartOf=assistant.target
+Requires=assistant-verif.service
+After=assistant-verif.service assistant-modele.service assistant-dictee.service assistant-voix.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=@DEST@/bin/serveur-webui.sh
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+StandardInput=null
+StandardOutput=append:@DEST@/logs/webui.log
+StandardError=inherit
+
+[Install]
+WantedBy=assistant.target

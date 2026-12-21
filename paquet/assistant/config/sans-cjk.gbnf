@@ -1,0 +1,4 @@
+# Grammaire par défaut du serveur du modèle : tout texte, sauf les caractères chinois, japonais et coréens
+# (évite les caractères parasites, défaut connu des Qwen quantifiés). La ponctuation française « » … ’ reste permise.
+# Une requête qui fournit sa propre grammaire ou un schéma JSON remplace celle-ci.
+root ::= [^⺀-⿟　-〿぀-ヿ㄀-ㄯ㄰-㆏ㆠ-ㇿ㐀-䶿一-鿿ꥠ-꥿가-퟿豈-﫿＀-￯]*

@@ -1,0 +1,40 @@
+# SearXNG de l'assistant : 127.0.0.1:8484 seulement (jamais exposé), format JSON pour Open WebUI.
+# Clé secrète : variable SEARXNG_SECRET (secrets/searxng-secret), lue par bin/serveur-recherche.sh.
+use_default_settings:
+  engines:
+    keep_only: ["duckduckgo", "bing", "startpage", "mojeek", "yahoo", "bing news", "yahoo news", "wttr.in"]
+general:
+  instance_name: "Recherche de l'assistant"
+  enable_metrics: true
+search:
+  safe_search: 0
+  autocomplete: ""
+  default_lang: "fr-FR"
+  formats: [html, json]
+server:
+  bind_address: "127.0.0.1"
+  port: 8484
+  limiter: false
+  public_instance: false
+  image_proxy: false
+  method: "GET"
+outgoing:
+  request_timeout: 4.0
+  max_request_timeout: 8.0
+  pool_connections: 50
+ui:
+  default_locale: "fr"
+# Moteurs retenus d'après tests/recherche/banc-moteurs-2.txt (15 questions chacun, 18/12/2026) :
+#   15/15 : duckduckgo, bing, startpage, mojeek, yahoo, bing news, yahoo news
+#   écartés : brave (suspendu, « trop de requêtes »), google, google news, qwant (accès refusé),
+#             duckduckgo news (1/15), wikipedia/wikidata (exigent une adresse de contact : general.contact_url)
+# Open WebUI interroge la catégorie générale : les deux moteurs d'actualités y sont ajoutés (faits récents).
+engines:
+  - name: "bing"
+    disabled: false
+  - name: "yahoo"
+    disabled: false
+  - name: "bing news"
+    categories: [news, general]
+  - name: "yahoo news"
+    categories: [news, general]

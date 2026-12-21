@@ -1,0 +1,20 @@
+[Unit]
+Description=Assistant IA local : Voix de réponse (8483)
+PartOf=assistant.target
+Requires=assistant-verif.service
+After=assistant-verif.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=@DEST@/bin/serveur-voix.sh
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+StandardInput=null
+StandardOutput=append:@DEST@/logs/voix.log
+StandardError=inherit
+
+[Install]
+WantedBy=assistant.target

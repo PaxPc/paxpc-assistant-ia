@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# « Démarrer l'assistant » (icône du bureau) : vérifie que la carte est libre, démarre les services (modèle+vision,
+# dictée, voix, Open WebUI + recherche web SearXNG), préchauffe, puis ouvre l'assistant dans Firefox. Journal : logs/lancer.log
+source @DEST@/bin/commun.sh
+exec > >(tee -a $R/logs/lancer.log) 2>&1 </dev/null
+echo "=== $(date '+%F %T') démarrage de l'assistant"
+URL=http://127.0.0.1:$PORT_WEBUI
+erreur(){ echo "✖ $1"; notify-send -u critical "Assistant IA" "$1" 2>/dev/null; dialogue_erreur "$1"; exit 1; }
+ecoule(){ LC_NUMERIC=C awk -v a="$T0" -v b="$(date +%s.%N)" 'BEGIN{printf "%.1f", b-a}'; }
+pret(){ curl -sf -m 2 -o /dev/null "$1"; }
+tout_pret(){ pret 127.0.0.1:$PORT_MODELE/health && pret 127.0.0.1:$PORT_DICTEE/ && pret 127.0.0.1:$PORT_VOIX/health && pret $URL/health && pret 127.0.0.1:$PORT_RECHERCHE/healthz; }
+T0=$(date +%s.%N)
+if tout_pret; then
+  echo "L'assistant tourne déjà."
+else
+  G=$R/logs/ARRET-GARDE.txt
+  if [[ -f $G ]]; then   # le chien de garde a tout arrêté : relance possible seulement après un redémarrage du PC
+    echo "Message du chien de garde :"; grep -v '^DEMARRAGE_PC=' "$G"
+    # Même démarrage du PC que l'arrêt ? Identifiant écrit par le garde ; à défaut (ancien message), date du message
+    # postérieure au démarrage du PC.
+    id=$(sed -n 's/^DEMARRAGE_PC=//p' "$G"); btime=$(awk '/^btime/{print $2}' /proc/stat)
+    if [[ $id == "$(cat /proc/sys/kernel/random/boot_id)" ]] || { [[ -z $id ]] && (( $(stat -c %Y "$G") >= btime )); }; then
+      m="Le PC n'a pas redémarré depuis l'arrêt automatique de l'assistant.
+Redémarrez le PC, puis relancez « Démarrer l'assistant »."
+      echo "✖ $m"
+      [[ ${ASSISTANT_SANS_DIALOGUE:-0} == 1 ]] || zenity --warning --title="Assistant IA — redémarrez le PC" --width=640 \
+        --text="$(grep -v '^DEMARRAGE_PC=' "$G")
+
+$m" 2>/dev/null
+      exit 3
+    fi
+    if [[ ${ASSISTANT_SANS_DIALOGUE:-0} == 1 ]]; then [[ ${ASSISTANT_CONFIRMER_GARDE:-0} == 1 ]] || exit 2
+    else zenity --question --title="Assistant IA — arrêt automatique (PC redémarré depuis)" --width=640 --ok-label="Relancer" \
+           --cancel-label="Ne pas relancer" --text="$(grep -v '^DEMARRAGE_PC=' "$G")" 2>/dev/null || exit 2; fi
+    mkdir -p $R/logs/garde && mv "$G" "$R/logs/garde/arret-$(date +%Y%m%d-%H%M%S).txt"
+    echo "Message lu après redémarrage du PC, relance demandée."
+  fi
+  msg=$($R/bin/verifier-carte.sh) || erreur "$msg"
+  echo "Carte libre ($(vram_mio) Mio utilisés). Démarrage des services…"
+  systemctl --user reset-failed 'assistant-*' 2>/dev/null
+  systemctl --user start assistant.target || erreur "systemd refuse de démarrer l'assistant : $(systemctl --user status assistant-verif --no-pager -n 5 | tail -5)"
+  until tout_pret; do
+    for s in verif modele dictee voix webui; do
+      if systemctl --user is-failed --quiet assistant-$s; then
+        erreur "Le service « $s » n'a pas démarré. Dernières lignes du journal :
+$(journalctl --user -u assistant-$s -n 6 --no-pager -o cat 2>/dev/null; tail -4 $R/logs/$s.log 2>/dev/null)"
+      fi
+    done
+    (( $(date +%s) - ${T0%.*} > 600 )) && erreur "L'assistant n'a pas répondu en 10 minutes (voir logs/)."
+    sleep 0.5
+  done
+  echo "Services prêts en $(ecoule) s. Préchauffage…"
+  $R/webui/venv/bin/python -I $R/bin/prechauffer.py || echo "(préchauffage incomplet, l'assistant reste utilisable)"
+fi
+D=$(ecoule); echo "Assistant prêt en $D s — VRAM $(vram_mio) Mio"
+echo "DEMARRAGE_OK $D"
+if [[ ${ASSISTANT_SANS_NAVIGATEUR:-0} != 1 ]]; then
+  setsid -f firefox --new-tab "$URL" </dev/null >/dev/null 2>&1
+fi
+[[ ${ASSISTANT_SANS_DIALOGUE:-0} == 1 ]] || notify-send "Assistant IA" "Prêt. Sur ce PC : $URL — téléphone : $(cat $R/config/adresse-publique 2>/dev/null || echo 'Tailscale à configurer')" 2>/dev/null
+exit 0

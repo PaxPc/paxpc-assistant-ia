@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Étape FACULTATIVE : utiliser l'assistant depuis son téléphone, par Tailscale (réseau privé chiffré entre VOS appareils ;
+# rien n'est publié sur Internet : « tailscale serve » seulement, jamais « funnel »).
+# Gestes que vous seul pouvez faire, détectés automatiquement (la fenêtre attend, puis continue seule) :
+#   1. mot de passe de l'ordinateur (installation de Tailscale depuis son dépôt officiel)
+#   2. connexion de ce PC à VOTRE compte Tailscale (page ouverte dans le navigateur ; compte gratuit « Personal »)
+#   3. dans la console Tailscale : activer « MagicDNS » et « HTTPS Certificates » (page ouverte si besoin)
+#   4. publication de l'assistant sur votre réseau Tailscale, adresse + QR code pour le téléphone
+# Relançable à tout moment : les étapes déjà faites sont sautées. Journal : logs/telephone.log
+source @DEST@/bin/commun.sh
+exec > >(tee -a $R/logs/telephone.log) 2>&1
+etape(){ echo; echo "━━━ $1"; }
+ouvrir(){ setsid -f xdg-open "$1" </dev/null >/dev/null 2>&1; }
+echo "=== $(date '+%F %T') étape téléphone"
+echo "Sans cette étape, l'assistant marche normalement sur ce PC. Pour arrêter ici : fermez la fenêtre."
+
+etape "1/4 Installation de Tailscale (mot de passe de l'ordinateur demandé une fois)"
+mot_de_passe() {   # sudo-rs (Ubuntu 26.04) n'affiche ses invites qu'en anglais : demandé ici en français
+  sudo -n true 2>/dev/null && return 0
+  local mdp i
+  for i in 1 2 3; do
+    IFS= read -rsp "Mot de passe de l'ordinateur ($USER) : " mdp || return 1; echo
+    printf '%s\n' "$mdp" | sudo -S -p "" -v 2>/dev/null && { mdp=; return 0; }
+    (( i < 3 )) && echo "Mot de passe incorrect, réessayez."
+  done
+  mdp=; return 1
+}
+if ! command -v tailscale >/dev/null; then
+  mot_de_passe || { echo "✖ mot de passe refusé"; read -rp "Entrée pour fermer…"; exit 1; }
+  echo "Installation de Tailscale depuis son dépôt officiel (pkgs.tailscale.com)…"
+  sudo @DEST@/bin/installer-tailscale >>$R/logs/telephone-installation.log 2>&1 && touch $R/config/.tailscale-par-assistant \
+    || { echo "✖ installation interrompue (détail : $R/logs/telephone-installation.log)"; read -rp "Entrée pour fermer…"; exit 1; }
+  echo "✔ Tailscale installé : $(tailscale version | head -1)"
+else echo "✔ Tailscale déjà installé : $(tailscale version | head -1)"
+  if [[ $(tailscale debug prefs 2>/dev/null | jq -r .OperatorUser) != "$USER" ]]; then
+    mot_de_passe && sudo tailscale set --operator="$USER"
+  fi
+fi
+
+etape "2/4 Connexion de ce PC à votre compte Tailscale"
+if [[ $(tailscale status --json 2>/dev/null | jq -r .BackendState) != Running ]]; then
+  echo "Une page s'ouvre dans le navigateur : créez votre compte Tailscale (gratuit) ou connectez-vous, puis validez."
+  echo "J'attends la connexion…"
+  tailscale up --hostname=assistant --timeout=0s 2>&1 | while read -r l; do
+    [[ $l =~ (https://login\.tailscale\.com/[^[:space:]]+) ]] && { echo "(si la page ne s'ouvre pas : ${BASH_REMATCH[1]} )"; ouvrir "${BASH_REMATCH[1]}"; }
+  done &
+  until [[ $(tailscale status --json 2>/dev/null | jq -r .BackendState) == Running ]]; do sleep 2; done
+fi
+echo "✔ PC connecté : $(tailscale status --json | jq -r .Self.DNSName)"
+
+etape "3/4 Adresse sécurisée (HTTPS)"
+https_pret(){ tailscale status --json | jq -e '(.CurrentTailnet.MagicDNSEnabled == true) and ((.CertDomains // []) | length > 0)' >/dev/null; }
+if ! https_pret; then
+  echo "Dans la page qui s'ouvre (console Tailscale, rubrique DNS) : activez « MagicDNS », puis « HTTPS Certificates »."
+  ouvrir "https://login.tailscale.com/admin/dns"
+  echo "J'attends que ce soit activé…"
+  until https_pret; do sleep 5; done
+fi
+echo "✔ Adresse sécurisée prête."
+
+etape "4/4 Publication de l'assistant sur VOTRE réseau Tailscale (pas sur Internet)"
+$R/bin/publier-tailscale </dev/null || { echo "✖ étape 4 interrompue : relancez « Assistant IA — téléphone » (les étapes faites sont sautées)"; read -rp "Entrée pour fermer…"; exit 1; }
+A=$(cat $R/config/adresse-publique)
+$R/webui/venv/bin/python -I -c "import qrcode,sys; q=qrcode.QRCode(border=4,box_size=16); q.add_data(sys.argv[1]); q.make_image().save(sys.argv[2])" \
+  "$A" $R/config/qr-adresse.png && ouvrir $R/config/qr-adresse.png
+cat <<FIN
+
+Adresse de l'assistant pour le téléphone :   $A
+(un QR code de cette adresse vient de s'ouvrir à l'écran)
+
+Sur le téléphone :
+  1. Installez l'application « Tailscale » (Play Store ou App Store) et connectez-vous avec le MÊME compte.
+  2. Scannez le QR code avec l'appareil photo (ou tapez l'adresse ci-dessus dans le navigateur).
+  3. Connectez-vous avec l'e-mail et le mot de passe choisis pendant l'installation.
+  4. Pour une icône sur l'écran d'accueil :
+       - Android (Chrome, Samsung Internet) : menu ⋮ ou ≡  →  « Ajouter à l'écran d'accueil » ;
+       - iPhone (Safari) : bouton Partager  →  « Sur l'écran d'accueil ».
+L'assistant doit être démarré sur ce PC (icône « Démarrer l'assistant ») pour répondre au téléphone.
+FIN
+echo "TELEPHONE_OK $A"
+read -rp "Entrée pour fermer cette fenêtre…"

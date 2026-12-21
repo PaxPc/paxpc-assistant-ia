@@ -1,0 +1,6 @@
+# Paquets Ubuntu 26.04 (archive officielle) installés par l'installeur de l'assistant
+curl ca-certificates xdg-user-dirs psmisc pciutils
+# ROCm (archive Ubuntu) et compilation de llama.cpp / whisper.cpp pour la R9700
+hipcc libhipblas-dev librocblas-dev rocminfo cmake make g++ libssl-dev
+# Python (outil uv), dictée (conversion audio du navigateur), scripts (JSON, fenêtres)
+python3-venv ffmpeg jq zenity

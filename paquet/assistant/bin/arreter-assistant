@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# « Arrêter l'assistant » (icône du bureau) : arrête les 4 services et vérifie que la VRAM de la R9700 est rendue.
+source @DEST@/bin/commun.sh
+exec > >(tee -a $R/logs/lancer.log) 2>&1 </dev/null
+echo "=== $(date '+%F %T') arrêt de l'assistant"
+systemctl --user stop assistant.target 'assistant-*.service'
+for i in $(seq 60); do
+  [[ -z $(processus_assistant) ]] && break; sleep 0.5
+done
+reste=$(processus_assistant)
+if [[ -n $reste ]]; then
+  msg="Des processus de l'assistant tournent encore : $reste"; echo "✖ $msg"; dialogue_erreur "$msg"; exit 1
+fi
+sleep 1
+echo "Assistant arrêté. VRAM de la R9700 : $(vram_mio) Mio utilisés."
+echo "ARRET_OK $(vram_mio)"
+[[ ${ASSISTANT_SANS_DIALOGUE:-0} == 1 ]] || notify-send "Assistant IA" "Arrêté — carte libérée ($(vram_mio) Mio utilisés)." 2>/dev/null
+exit 0
